@@ -19,20 +19,9 @@
 
 const express = require('express');
 const path = require('path');
+const { escapeHtml } = require('./js/utils/html.js');
 
 const PORT = Number(process.env.PORT) || 3004;
-
-// Escapa los 5 caracteres HTML inseguros (& < > " '). Inline por ahora;
-// proxima iteracion lo centraliza en js/utils/html.js compartido.
-function escapeHtml(s) {
-  if (s == null) return '';
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 const API_URL = process.env.API_URL || 'https://erp.fortuna24.es/api/v1';
 const API_KEY = process.env.API_KEY || '';
 const ERP_BASE_URL = (process.env.ERP_BASE_URL || 'https://erp.fortuna24.es').replace(/\/+$/, '');

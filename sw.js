@@ -9,6 +9,7 @@ const STATIC_ASSETS = [
   '/index.html',
   '/manifest.json',
   '/css/app.css?v=1',
+  '/js/utils/html.js?v=1',
   '/js/api.js?v=1',
   '/js/calc.js?v=1',
   '/js/price.js?v=1',
