@@ -6,7 +6,12 @@ Se sirve en **https://precio.fortuna24.es**.
 
 ## Arquitectura
 
-- Servidor Node HTTP minimal (sin dependencias) que sirve estáticos e inyecta `window.__ENV__` con `apiUrl` + `apiKey` vía `/env.js`.
+- Servidor **Express** que sirve estáticos e inyecta `window.__ENV__` con `apiUrl` + `apiKey` vía `/env.js`.
+- **Auth integrada con el ERP**: cada request a la shell SPA (`/`, `/foo/...`) verifica la cookie de sesión contra `GET https://erp.fortuna24.es/api/v1/auth/session`.
+  - Sin sesión → redirect a `https://erp.fortuna24.es/login?return=<url>`
+  - Con sesión pero sin área `precios` → página "Sin acceso — Pide a Maria que te habilite Precios"
+  - Con sesión y área `precios` → sirve `index.html`
+- La cookie del ERP se comparte vía `COOKIE_DOMAIN=.fortuna24.es` (configurado en el ERP, no aquí).
 - Frontend vanilla JS modular (`js/api.js`, `js/calc.js`, `js/price.js`, `js/history.js`, `js/app.js`), sin build step.
 - Consume los endpoints del ERP existente:
   - `GET /api/v1/metal-prices?metal=gold|silver`
@@ -20,16 +25,20 @@ Se sirve en **https://precio.fortuna24.es**.
 | Variable | Default | Uso |
 |----------|---------|-----|
 | `PORT`    | `3004`   | Puerto del server. oroclub-app usa 3003. |
-| `API_URL` | `https://erp.fortuna24.es/api/v1` | Base del ERP. |
+| `API_URL` | `https://erp.fortuna24.es/api/v1` | Base del ERP para el frontend. |
 | `API_KEY` | `""` (vacío) | API key con scope **read** (sin permiso para crear compras). |
+| `ERP_BASE_URL` | `https://erp.fortuna24.es` | Base del ERP para la verificación de sesión del middleware de auth (sin `/api/v1`). |
 
 ## Correr local
 
 ```bash
 cd precio-fortuna-app
-API_KEY=la_key_de_solo_lectura node server.js
-# -> Precio Fortuna PWA en http://localhost:3004
+npm install
+API_KEY=la_key_de_solo_lectura ERP_BASE_URL=http://localhost:3000 node server.js
+# -> Precio Fortuna PWA en http://localhost:3004 (ERP: http://localhost:3000)
 ```
+
+Para que el redirect a login funcione en dev, el ERP debe estar corriendo en `ERP_BASE_URL`.
 
 Después abrir http://localhost:3004 en el navegador.
 
@@ -40,7 +49,8 @@ Después abrir http://localhost:3004 en el navegador.
 3. **PM2**:
    ```bash
    cd /var/www/precio-fortuna-app
-   PORT=3004 API_KEY=xxx pm2 start server.js --name precio-fortuna
+   npm install --omit=dev
+   PORT=3004 API_KEY=xxx ERP_BASE_URL=https://erp.fortuna24.es pm2 start server.js --name precio-fortuna
    pm2 save
    ```
 4. **Nginx**: vhost para `precio.fortuna24.es` que reverse-proxea al `localhost:3004`.
