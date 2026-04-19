@@ -76,6 +76,9 @@ const Calc = (() => {
     } else {
       pr = market * (1 + mg / 100);
       if (pr < 0) pr = 0;
+      // Evita artefactos de coma flotante (ej. 0.1+0.2 -> 0.300000...04).
+      // Redondeamos a centimos, que es la precision en EUR.
+      pr = Math.round(pr * 100) / 100;
     }
 
     const ganancia = pr - market;
@@ -193,6 +196,11 @@ const Calc = (() => {
   // 9. Metal alias
   t('normalizeMetal "gold" -> "oro"', Calc.normalizeMetal('gold') === 'oro');
   t('normalizeMetal "silver" -> "plata"', Calc.normalizeMetal('silver') === 'plata');
+
+  // 10. Float precision: sumas imprecisas deben formatear a 2 decimales limpios.
+  t('format 0.1+0.2 = "0,30 EUR"', Calc.formatEur(0.1 + 0.2) === '0,30 EUR');
+  const rfp = Calc.recalc({ metal: 'oro', purity: 1, weight: 0.01, margin: 7, price: 0, source: 'margin' });
+  t('recalc price redondeado a centimos', Math.round(rfp.price * 100) / 100 === rfp.price);
 
   const failed = results.filter((x) => !x.ok);
   if (failed.length) {
