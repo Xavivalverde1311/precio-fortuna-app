@@ -171,7 +171,10 @@ app.use((req, res, next) => {
 // Solo arrancar si se ejecuta directamente (para tests/imports).
 if (require.main === module) {
   app.listen(PORT, () => {
-    console.log(`Precio Fortuna PWA en http://localhost:${PORT} (ERP: ${ERP_BASE_URL})`);
+    // Mensaje de arranque util en dev; silenciable con QUIET=1 en tests.
+    if (!process.env.QUIET) {
+      console.log(`Precio Fortuna PWA en http://localhost:${PORT} (ERP: ${ERP_BASE_URL})`);
+    }
   });
 }
 
