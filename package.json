@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "check": "node --check server.js",
-    "sync-shared": "node scripts/sync-shared.js"
+    "sync-shared": "node scripts/sync-shared.js",
+    "bump-version": "node scripts/bump-version.js"
   },
   "engines": {
     "node": ">=22"
