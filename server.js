@@ -89,8 +89,15 @@ function renderNoAccess(res, user) {
 </body></html>`);
 }
 
+// Timeout del fetch al ERP: si tarda mas de esto respondemos 503 al cliente
+// para que pueda reintentar. Evita que la shell SPA quede colgada si el ERP
+// se atasca (antes este fetch no tenia timeout y se quedaba eterno).
+const AUTH_FETCH_TIMEOUT_MS = Number(process.env.AUTH_FETCH_TIMEOUT_MS) || 5000;
+
 async function requireErpAuth(req, res, next) {
   const cookie = req.headers.cookie || '';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), AUTH_FETCH_TIMEOUT_MS);
   let data;
   try {
     const resp = await fetch(`${ERP_BASE_URL}/api/v1/auth/session`, {
@@ -101,6 +108,7 @@ async function requireErpAuth(req, res, next) {
         // Pasar X-Forwarded-For para auditoria (opcional).
         'X-Forwarded-For': req.headers['x-forwarded-for'] || req.ip || '',
       },
+      signal: ctrl.signal,
     });
     if (resp.status === 401) {
       const ret = encodeURIComponent(currentExternalUrl(req));
@@ -111,7 +119,13 @@ async function requireErpAuth(req, res, next) {
     }
     data = await resp.json();
   } catch (err) {
+    // AbortError => hemos cortado nosotros por timeout.
+    if (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR')) {
+      return res.status(503).send('ERP no disponible, reintenta');
+    }
     return res.status(502).send('Auth backend unreachable: ' + (err.message || 'network error'));
+  } finally {
+    clearTimeout(timer);
   }
 
   if (!data || !data.authenticated) {
