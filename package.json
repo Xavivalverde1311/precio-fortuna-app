@@ -1,0 +1,13 @@
+{
+  "name": "precio-fortuna-app",
+  "version": "1.0.0",
+  "description": "PWA de supervisión de precios del oro/plata y compras (Fortuna)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true
+}
