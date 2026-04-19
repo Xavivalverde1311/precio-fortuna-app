@@ -21,6 +21,18 @@ const express = require('express');
 const path = require('path');
 
 const PORT = Number(process.env.PORT) || 3004;
+
+// Escapa los 5 caracteres HTML inseguros (& < > " '). Inline por ahora;
+// proxima iteracion lo centraliza en js/utils/html.js compartido.
+function escapeHtml(s) {
+  if (s == null) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 const API_URL = process.env.API_URL || 'https://erp.fortuna24.es/api/v1';
 const API_KEY = process.env.API_KEY || '';
 const ERP_BASE_URL = (process.env.ERP_BASE_URL || 'https://erp.fortuna24.es').replace(/\/+$/, '');
@@ -61,6 +73,12 @@ function renderNoAccess(res, user) {
   res.set('Content-Type', 'text/html; charset=utf-8');
   res.set('Cache-Control', 'no-store');
   const who = user?.displayName || user?.username || '';
+  // escapeHtml aplica a los 5 caracteres peligrosos (& < > " '). Antes solo
+  // quitabamos [<>&] con un replace de solo primera ocurrencia (el regex no
+  // llevaba /g, asi que "<<script>" solo perdia el primero). Ahora es un
+  // escape real.
+  const whoEsc = escapeHtml(who);
+  const erpBaseEsc = escapeHtml(ERP_BASE_URL);
   res.status(403).send(`<!doctype html>
 <html lang="es">
 <head>
@@ -81,10 +99,10 @@ function renderNoAccess(res, user) {
 <body>
 <div class="card">
   <h1>Sin acceso a Precios</h1>
-  <p>Hola${who ? ' <span class="who">' + who.replace(/[<>&]/g, '') + '</span>' : ''}, tu cuenta no tiene habilitado el area <strong>Precios</strong>.</p>
+  <p>Hola${whoEsc ? ' <span class="who">' + whoEsc + '</span>' : ''}, tu cuenta no tiene habilitado el area <strong>Precios</strong>.</p>
   <p>Pide a Maria que te habilite <strong>Precios</strong> desde el ERP y vuelve a cargar esta pagina.</p>
-  <a class="btn" href="${ERP_BASE_URL}/admin/usuarios">Abrir panel de usuarios</a>
-  <a class="logout" href="${ERP_BASE_URL}/logout">Cerrar sesion</a>
+  <a class="btn" href="${erpBaseEsc}/admin/usuarios">Abrir panel de usuarios</a>
+  <a class="logout" href="${erpBaseEsc}/logout">Cerrar sesion</a>
 </div>
 </body></html>`);
 }
