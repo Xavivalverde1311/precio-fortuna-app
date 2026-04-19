@@ -1,0 +1,108 @@
+name: CI/CD Precio Fortuna
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - run: npm ci --omit=dev
+
+      - name: Syntax check (server.js + js/)
+        run: |
+          node --check server.js
+          for f in js/*.js; do
+            node --check "$f" || exit 1
+          done
+          echo "Todos los JS parsean OK"
+
+      - name: Smoke import (server exporta app express)
+        run: |
+          node -e "const app = require('./server.js'); if(typeof app !== 'function' && typeof app.handle !== 'function') { console.error('server.js no exporta la app express'); process.exit(1); } console.log('server.js exporta app OK');"
+
+  deploy-staging:
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Upload to staging
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          source: "index.html,server.js,sw.js,manifest.json,package.json,package-lock.json,css/,js/,icons/"
+          target: /opt/precio-fortuna-staging
+          overwrite: true
+
+      - name: Install deps + restart staging + smoke test
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          script: |
+            cd /opt/precio-fortuna-staging
+            npm install --omit=dev
+            pm2 restart precio-fortuna-staging
+            for i in 1 2 3 4 5; do
+              STATUS=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3005/ 2>/dev/null)
+              # 302/401 tambien son OK: el middleware de auth redirige si no hay sesion.
+              if [ "$STATUS" = "200" ] || [ "$STATUS" = "302" ] || [ "$STATUS" = "401" ]; then
+                echo "Staging OK (HTTP $STATUS, intento $i)"; exit 0
+              fi
+              sleep 3
+            done
+            echo "Staging FAILED (HTTP $STATUS)"; pm2 logs precio-fortuna-staging --lines 20 --nostream; exit 1
+
+  deploy-prod:
+    runs-on: ubuntu-latest
+    needs: deploy-staging
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Upload to production
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          source: "index.html,server.js,sw.js,manifest.json,package.json,package-lock.json,css/,js/,icons/"
+          target: /opt/precio-fortuna-app
+          overwrite: true
+
+      - name: Install deps + restart prod + smoke test
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: root
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: 22
+          script: |
+            cd /opt/precio-fortuna-app
+            npm install --omit=dev
+            pm2 restart precio-fortuna
+            for i in 1 2 3 4 5; do
+              STATUS=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3004/ 2>/dev/null)
+              if [ "$STATUS" = "200" ] || [ "$STATUS" = "302" ] || [ "$STATUS" = "401" ]; then
+                echo "Production OK (HTTP $STATUS, intento $i)"; exit 0
+              fi
+              sleep 3
+            done
+            echo "Production FAILED (HTTP $STATUS)"; pm2 logs precio-fortuna --lines 20 --nostream; exit 1
