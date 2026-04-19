@@ -85,3 +85,16 @@ precio-fortuna-app/
 
 - `js/calc.js` incluye assertions inline que corren al cargar (output `console.log`, no rompen producción).
 - Verificar en DevTools: `window.__calcTestsOk === true`.
+- Runner node: `npm test` ejecuta todos los tests (calc + auth-timeout).
+
+## Codigo compartido con oroclub-app (`/shared`)
+
+`calc.js` y `utils/html.js` son **fuente unica en `/shared`**. No editar el fichero de esta app directamente — editarlo en `/shared/<modulo>` y sincronizar:
+
+```bash
+npm run sync-shared
+```
+
+El script `shared/scripts/sync-shared.js` copia los ficheros bit-a-bit a `oroclub-app/js/` y `precio-fortuna-app/js/` y verifica con SHA-256 que son identicos. Falla ruidosamente si algo no coincide.
+
+Idealmente se ejecuta como pre-commit hook en cada repo.
