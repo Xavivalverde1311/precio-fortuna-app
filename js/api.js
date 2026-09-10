@@ -1,16 +1,14 @@
 'use strict';
 
 /**
- * Wrapper fetch con X-API-Key. Todas las llamadas pasan por aqui.
- * Expone GETs contra el ERP: metal-prices, history, gold-purchases.
- * Esta app es solo lectura; no exponemos POST/PUT/DELETE.
+ * Proxy de lectura del mismo origen. El navegador no recibe claves ni la
+ * delegacion opaca usada por el servidor para consultar el ERP.
  */
 const API = {
-  apiUrl: (window.__ENV__ && window.__ENV__.apiUrl) || 'https://erp.fortuna24.es/api/v1',
-  apiKey: (window.__ENV__ && window.__ENV__.apiKey) || '',
+  apiUrl: (window.__ENV__ && window.__ENV__.apiUrl) || '/api',
 
   isConfigured() {
-    return Boolean(this.apiKey);
+    return Boolean(window.__SESSION__ && window.__SESSION__.user);
   },
 
   async request(method, path, { timeout = 15000 } = {}) {
@@ -19,7 +17,7 @@ const API = {
     try {
       const res = await fetch(`${this.apiUrl}${path}`, {
         method,
-        headers: { 'X-API-Key': this.apiKey },
+        credentials: 'same-origin',
         signal: ctrl.signal,
       });
       const txt = await res.text();

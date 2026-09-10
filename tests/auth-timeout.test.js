@@ -1,92 +1,101 @@
+#!/usr/bin/env node
 'use strict';
-
-/**
- * Test unitario del timeout del middleware requireErpAuth.
- *
- * Simulamos un ERP que nunca responde (fetch que cuelga) y verificamos que
- * el server corta la espera y devuelve 503 antes de llegar al timeout
- * general de node/test. Si el fetch no llevara AbortController, este test
- * se colgaria hasta el timeout natural de supertest/fetch nodeo (segundos).
- *
- * Ejecucion: `node tests/auth-timeout.test.js`
- */
 
 const assert = require('node:assert/strict');
 const http = require('node:http');
 
-// Monkey-patch global fetch ANTES de requerir el server: queremos que TODOS
-// los fetch que haga el server (solo el de auth) queden colgados hasta que
-// salte el AbortController.
-const originalFetch = global.fetch;
-let resolveHanging;
-global.fetch = (_url, init = {}) => new Promise((resolve, reject) => {
-  resolveHanging = resolve;
-  // Honor AbortSignal: si salta, rechazamos con AbortError (mismo comportamiento
-  // que el fetch real del runtime de node).
-  if (init.signal) {
-    if (init.signal.aborted) {
-      const err = new Error('aborted');
-      err.name = 'AbortError';
-      return reject(err);
-    }
-    init.signal.addEventListener('abort', () => {
-      const err = new Error('aborted');
-      err.name = 'AbortError';
-      reject(err);
+const APP_ORIGIN = 'http://localhost:3004';
+const ERP_ORIGIN = 'http://localhost:3000';
+const INSTANCE = '22222222-2222-4222-8222-222222222222';
+const DELEGATION = 'd'.repeat(43);
+
+process.env.APP_ENV = 'test';
+process.env.APP_BASE_URL = APP_ORIGIN;
+process.env.ERP_BASE_URL = ERP_ORIGIN;
+process.env.SERVICE_AUTH_ENABLED = '1';
+process.env.SERVICE_CLIENT_SECRET = 'price-test-secret-with-at-least-thirty-two-bytes';
+process.env.SERVICE_INSTANCE_ID = INSTANCE;
+process.env.AUTH_FETCH_TIMEOUT_MS = '150';
+
+const NativeResponse = global.Response;
+let hangIntrospection = false;
+global.fetch = async (url, options = {}) => {
+  if (String(url) === `${ERP_ORIGIN}/auth/token`) {
+    return new NativeResponse(JSON.stringify({ delegation: DELEGATION, expires_at: Date.now() + 60_000 }), {
+      status: 200, headers: { 'content-type': 'application/json' },
     });
   }
-  // Si nadie aborta, jamas resolvemos (simula ERP colgado).
-});
+  if (String(url) === `${ERP_ORIGIN}/auth/introspect` && hangIntrospection) {
+    return new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    });
+  }
+  if (String(url) === `${ERP_ORIGIN}/auth/introspect`) {
+    return new NativeResponse(JSON.stringify({
+      active: true, area: 'precios', companyIds: [],
+      user: { id: 1, username: 'test', displayName: 'Test', role: 'worker' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  throw new Error(`unexpected URL ${url}`);
+};
 
-// Timeout muy corto para no alargar los tests.
-process.env.AUTH_FETCH_TIMEOUT_MS = '150';
-process.env.ERP_BASE_URL = 'http://localhost:1';
-process.env.API_KEY = 'test';
+const { createSatelliteAuth, loadSatelliteConfig } = require('../lib/satellite-auth');
+const express = require('express');
+const config = loadSatelliteConfig({ clientId: 'fortuna-precios', area: 'precios' });
+const auth = createSatelliteAuth({ config });
+const app = express();
+app.get('/auth/start', (req, res) => auth.start(req, res));
+app.get('/auth/callback', (req, res) => auth.callback(req, res));
+app.get('/', (req, res, next) => auth.requireAccess(req, res, next, { redirect: true }), (_req, res) => res.send('ok'));
 
-const app = require('../server.js');
-
-function startServer() {
-  return new Promise((resolve) => {
-    const server = http.createServer(app).listen(0, () => resolve(server));
-  });
-}
-
-function httpGet(port, path) {
+function call(server, pathname, cookie = '') {
   return new Promise((resolve, reject) => {
-    const req = http.request(
-      { host: '127.0.0.1', port, method: 'GET', path, headers: { Cookie: 'sess=abc' } },
-      (res) => {
-        let body = '';
-        res.on('data', (c) => (body += c));
-        res.on('end', () => resolve({ status: res.statusCode, body }));
-      },
-    );
+    const req = http.request({
+      host: '127.0.0.1', port: server.address().port, path: pathname,
+      headers: cookie ? { Cookie: cookie } : {},
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }));
+    });
     req.on('error', reject);
     req.end();
   });
 }
 
+function cookie(response, marker) {
+  const values = Array.isArray(response.headers['set-cookie']) ? response.headers['set-cookie'] : [];
+  return values.find((value) => value.includes(marker) && !value.includes('Max-Age=0'))?.split(';')[0] || '';
+}
+
 async function main() {
-  const server = await startServer();
-  const { port } = server.address();
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
-    const start = Date.now();
-    const resp = await httpGet(port, '/');
-    const elapsed = Date.now() - start;
-    // Verifica que devuelve 503 (no 502).
-    assert.equal(resp.status, 503, `status debia ser 503, fue ${resp.status}`);
-    assert.match(resp.body, /ERP no disponible/);
-    // Verifica que cortamos cerca del timeout y no esperamos eternamente.
-    assert.ok(elapsed < 1500, `tardo demasiado: ${elapsed}ms`);
-    console.log(`OK auth-timeout (${elapsed}ms, status ${resp.status})`);
+    const start = await call(server, '/auth/start');
+    const state = new URL(start.headers.location).searchParams.get('state');
+    const callback = await call(server, `/auth/callback?code=${'c'.repeat(43)}&state=${state}`, cookie(start, '-auth='));
+    const sessionCookie = cookie(callback, '-precios=');
+    assert.ok(sessionCookie, 'debe crear sesion satelite');
+
+    hangIntrospection = true;
+    const startedAt = Date.now();
+    const response = await call(server, '/', sessionCookie);
+    const elapsed = Date.now() - startedAt;
+    assert.equal(response.status, 503);
+    assert.match(response.body, /ERP no disponible/);
+    assert.ok(elapsed >= 100 && elapsed < 1500, `timeout fuera de rango: ${elapsed}ms`);
+    console.log(`[auth timeout] PASS en ${elapsed}ms`);
   } finally {
-    server.close();
-    if (resolveHanging) resolveHanging({ status: 500, ok: false, text: async () => '', json: async () => ({}) });
-    global.fetch = originalFetch;
+    await new Promise((resolve) => server.close(resolve));
   }
 }
 
-main().catch((err) => {
-  console.error('FAIL auth-timeout:', err.message);
-  process.exit(1);
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
 });

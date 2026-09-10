@@ -35,6 +35,8 @@ const App = (() => {
   }
 
   function init() {
+    const back = $('back-to-today');
+    if (back) back.href = window.__SESSION__?.returnUrl || '/';
     Price.init();
     switchScreen('price');
   }

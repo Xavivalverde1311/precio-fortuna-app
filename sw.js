@@ -1,20 +1,18 @@
-/* Precio Fortuna SW v1
+/* Precio Fortuna SW v2
  * - Network-first para /api/ (siempre datos frescos)
  * - Cache-first con refresh en background para estaticos
  * - Purga automatica de caches antiguos al activar
  */
-const CACHE_NAME = 'precio-fortuna-v1';
+const CACHE_NAME = 'precio-fortuna-v2';
 const STATIC_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/css/app.css?v=1',
   '/js/utils/html.js?v=1',
-  '/js/api.js?v=1',
+  '/js/api.js?v=2',
   '/js/calc.js?v=1',
   '/js/price.js?v=1',
   '/js/history.js?v=1',
-  '/js/app.js?v=1',
+  '/js/app.js?v=2',
 ];
 
 self.addEventListener('install', (event) => {
@@ -55,9 +53,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // env.js: SIEMPRE fresh (contiene la API key del server)
-  if (url.pathname === '/env.js') {
-    event.respondWith(fetch(req).catch(() => new Response('window.__ENV__={};')));
+  if (url.pathname === '/env.js' || url.pathname === '/session.js' || url.pathname.startsWith('/auth/')) {
+    event.respondWith(fetch(req));
+    return;
+  }
+
+  // El shell protegido no se cachea: cada apertura necesita permiso vigente.
+  if (req.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
+    event.respondWith(fetch(req).catch(() => new Response(
+      'Sin conexion. Vuelve a intentarlo cuando recuperes internet.',
+      { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } },
+    )));
     return;
   }
 

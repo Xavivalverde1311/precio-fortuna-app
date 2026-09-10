@@ -1,100 +1,44 @@
 # precio-fortuna-app
 
-PWA de **supervisión** (solo lectura) del precio del oro/plata y de las compras registradas en el ERP Fortuna. Pensada para Maria y Xavi, no para trabajadores.
+PWA de consulta de precios de oro/plata y compras registradas. Es una aplicacion
+de trabajo separada del ERP y no permite escrituras sobre compras.
 
-Se sirve en **https://precio.fortuna24.es**.
+## Acceso seguro
 
-## Arquitectura
+La identificacion se realiza una vez en el ERP mediante codigo opaco, PKCE y
+`state`. Precios guarda la delegacion solo en servidor y entrega al navegador
+una cookie host-only HttpOnly propia. Cada shell y cada llamada `/api/*` vuelve
+a comprobar en ERP la sesion de origen, el permiso `precios` y las unidades.
+Una retirada de permiso o logout se aplica en la siguiente peticion; un timeout
+del ERP responde 503 y nunca concede acceso.
 
-- Servidor **Express** que sirve estáticos e inyecta `window.__ENV__` con `apiUrl` + `apiKey` vía `/env.js`.
-- **Auth integrada con el ERP**: cada request a la shell SPA (`/`, `/foo/...`) verifica la cookie de sesión contra `GET https://erp.fortuna24.es/api/v1/auth/session`.
-  - Sin sesión → redirect a `https://erp.fortuna24.es/login?return=<url>`
-  - Con sesión pero sin área `precios` → página "Sin acceso — Pide a Maria que te habilite Precios"
-  - Con sesión y área `precios` → sirve `index.html`
-- La cookie del ERP se comparte vía `COOKIE_DOMAIN=.fortuna24.es` (configurado en el ERP, no aquí).
-- Frontend vanilla JS modular (`js/api.js`, `js/calc.js`, `js/price.js`, `js/history.js`, `js/app.js`), sin build step.
-- Consume los endpoints del ERP existente:
-  - `GET /api/v1/metal-prices?metal=gold|silver`
-  - `GET /api/v1/metal-prices/history?metal=...&range=1d|1w|1m|1y`
-  - `GET /api/v1/gold-purchases?year=YYYY&limit=N`
-  - `GET /api/v1/gold-purchases/:id` (para traer piezas detalladas)
-- Service Worker `sw.js` v1: network-first para `/api/`, cache-first para estáticos.
+`/env.js` expone unicamente `apiUrl` y `version`. No existen API keys, secretos,
+tokens o datos personales en assets, service worker o cache. El proxy solo
+acepta GET/HEAD de precios y compras. La interfaz mantiene `Volver a Hoy`.
 
-## Variables de entorno
+## Configuracion
 
-| Variable | Default | Uso |
-|----------|---------|-----|
-| `PORT`    | `3004`   | Puerto del server. oroclub-app usa 3003. |
-| `API_URL` | `https://erp.fortuna24.es/api/v1` | Base del ERP para el frontend. |
-| `API_KEY` | `""` (vacío) | API key con scope **read** (sin permiso para crear compras). |
-| `ERP_BASE_URL` | `https://erp.fortuna24.es` | Base del ERP para la verificación de sesión del middleware de auth (sin `/api/v1`). |
+Partir de `.env.example`. Para activar el acceso son obligatorios:
 
-## Correr local
+- `APP_ENV`: `development`, `test`, `staging` o `production`.
+- `APP_BASE_URL`: origen exacto de Precios; HTTPS en entornos administrados.
+- `ERP_BASE_URL`: origen exacto del ERP; HTTPS en entornos administrados.
+- `SERVICE_AUTH_ENABLED=1`.
+- `SERVICE_CLIENT_SECRET`: secreto aleatorio de al menos 32 bytes, solo servidor.
+- `SERVICE_INSTANCE_ID`: UUID propio de esta instancia.
+- `APP_VERSION`: SHA o version publica.
 
-```bash
-cd precio-fortuna-app
-npm install
-API_KEY=la_key_de_solo_lectura ERP_BASE_URL=http://localhost:3000 node server.js
-# -> Precio Fortuna PWA en http://localhost:3004 (ERP: http://localhost:3000)
-```
+La configuracion incompleta falla cerrada con 503. No hay valores productivos
+por defecto ni cookie compartida entre subdominios.
 
-Para que el redirect a login funcione en dev, el ERP debe estar corriendo en `ERP_BASE_URL`.
-
-Después abrir http://localhost:3004 en el navegador.
-
-## Despliegue (IONOS VPS)
-
-1. **Crear API key read-only** en el ERP para esta app (distinta de la de oroclub-app).
-2. **Clonar el repo** en `/var/www/precio-fortuna-app` en el VPS.
-3. **PM2**:
-   ```bash
-   cd /var/www/precio-fortuna-app
-   npm install --omit=dev
-   PORT=3004 API_KEY=xxx ERP_BASE_URL=https://erp.fortuna24.es pm2 start server.js --name precio-fortuna
-   pm2 save
-   ```
-4. **Nginx**: vhost para `precio.fortuna24.es` que reverse-proxea al `localhost:3004`.
-5. **SSL**: `certbot --nginx -d precio.fortuna24.es`.
-6. **DNS**: `A precio.fortuna24.es -> 82.223.202.195`.
-
-## Estructura
-
-```
-precio-fortuna-app/
-  index.html          # entrada, carga scripts modulares en orden
-  server.js           # Node HTTP minimal, sirve /env.js con la API key
-  package.json
-  manifest.json       # PWA manifest
-  sw.js               # service worker v1
-  icons/              # icon-192.svg, icon-512.svg
-  css/app.css
-  js/
-    api.js            # wrapper fetch con X-API-Key
-    calc.js           # precio <-> margen + tests inline
-    price.js          # tab Precio (home): hero, gráfica, calc
-    history.js        # tab Compras: summary + lista con margen/mercado
-    app.js            # nav entre tabs
-```
-
-## Separación con oroclub-app
-
-- oroclub-app es la app **operativa** (trabajadores registran compras). Puerto 3003. API key con permisos write.
-- precio-fortuna-app es la app de **supervisión** (Maria, Xavi). Puerto 3004. API key solo read. No hay flujo de compra, ni DNI scanner, ni firmas.
-
-## Tests
-
-- `js/calc.js` incluye assertions inline que corren al cargar (output `console.log`, no rompen producción).
-- Verificar en DevTools: `window.__calcTestsOk === true`.
-- Runner node: `npm test` ejecuta todos los tests (calc + auth-timeout).
-
-## Codigo compartido con oroclub-app (`/shared`)
-
-`calc.js` y `utils/html.js` son **fuente unica en `/shared`**. No editar el fichero de esta app directamente — editarlo en `/shared/<modulo>` y sincronizar:
+## Desarrollo y pruebas
 
 ```bash
-npm run sync-shared
+npm ci
+npm test
+npm run check
 ```
 
-El script `shared/scripts/sync-shared.js` copia los ficheros bit-a-bit a `oroclub-app/js/` y `precio-fortuna-app/js/` y verifica con SHA-256 que son identicos. Falla ruidosamente si algo no coincide.
-
-Idealmente se ejecuta como pre-commit hook en cada repo.
+Node y npm estan fijados en `.nvmrc` y `package.json`. GitHub Actions solo
+verifica: la publicacion se coordinara con el mismo candidato compatible de ERP
+y Oro, nunca mediante un push automatico de este repositorio.
